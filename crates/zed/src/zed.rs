@@ -6025,6 +6025,7 @@ mod tests {
             project_panel::init(cx);
             outline_panel::init(cx);
             terminal_view::init(cx);
+            browser_view::init(cx);
             copilot_chat::init(
                 app_state.client.http_client(),
                 copilot_chat::CopilotChatConfiguration::default(),
