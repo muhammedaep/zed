@@ -1289,6 +1289,14 @@
     },
   },
   {
+    "context": "BrowserView",
+    "use_key_equivalents": true,
+    "bindings": {
+      "cmd-shift-enter": "browser::ToggleFullscreen",
+      "escape": "browser::ExitFullscreen",
+    },
+  },
+  {
     "context": "Terminal",
     "use_key_equivalents": true,
     "bindings": {

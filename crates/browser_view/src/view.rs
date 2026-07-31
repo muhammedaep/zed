@@ -9,9 +9,11 @@ use gpui::{
 use ui::prelude::*;
 use util::ResultExt as _;
 use workspace::{
-    NewBrowserTab, Workspace, WorkspaceId,
+    NewBrowserTab, Pane, Workspace, WorkspaceId,
     item::{Item, ItemEvent},
 };
+
+gpui::actions!(browser, [ToggleFullscreen, ExitFullscreen]);
 
 pub fn init(cx: &mut App) {
     cx.observe_new(|workspace: &mut Workspace, _window, _cx| {
@@ -34,7 +36,6 @@ pub struct BrowserView {
     current_url: String,
     can_go_back: bool,
     can_go_forward: bool,
-    #[allow(dead_code)]
     fullscreen: bool,
     dock_observed: bool,
     address_editor: Entity<Editor>,
@@ -238,6 +239,57 @@ impl BrowserView {
             .unwrap_or(true)
     }
 
+    fn containing_pane(&self, cx: &mut Context<Self>) -> Option<Entity<Pane>> {
+        let this: Box<dyn workspace::ItemHandle> = Box::new(cx.entity());
+        let workspace = self.workspace.upgrade()?;
+        let workspace = workspace.read(cx);
+        if let Some(pane) = workspace
+            .panes()
+            .iter()
+            .find(|pane| pane.read(cx).index_for_item(this.as_ref()).is_some())
+        {
+            return Some(pane.clone());
+        }
+        let panel = workspace.panel::<terminal_view::terminal_panel::TerminalPanel>(cx)?;
+        let pane = panel.read(cx).active_pane().clone();
+        pane.read(cx).index_for_item(this.as_ref()).map(|_| pane)
+    }
+
+    fn toggle_fullscreen(
+        &mut self,
+        _: &ToggleFullscreen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_fullscreen(!self.fullscreen, window, cx);
+    }
+
+    fn exit_fullscreen(&mut self, _: &ExitFullscreen, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen {
+            self.set_fullscreen(false, window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    fn set_fullscreen(&mut self, fullscreen: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.fullscreen == fullscreen {
+            return;
+        }
+        self.fullscreen = fullscreen;
+        if let Some(pane) = self.containing_pane(cx) {
+            pane.update(cx, |pane, cx| pane.set_hide_tab_bar(fullscreen, cx));
+        }
+        if !fullscreen {
+            if let Some(webview) = &self.webview {
+                webview
+                    .evaluate_script("window.__zedClearFake && window.__zedClearFake()")
+                    .log_err();
+            }
+        }
+        cx.notify();
+    }
+
     fn render_webview(&self) -> AnyElement {
         let Some(webview) = self.webview.clone() else {
             return div()
@@ -326,6 +378,8 @@ impl Render for BrowserView {
             .key_context(self.dispatch_context())
             .track_focus(&self.focus_handle(cx))
             .on_action(cx.listener(Self::confirm))
+            .on_action(cx.listener(Self::toggle_fullscreen))
+            .on_action(cx.listener(Self::exit_fullscreen))
             .size_full()
             .flex()
             .flex_col()
@@ -363,12 +417,10 @@ impl Item for BrowserView {
         Some("Browser Tab Opened")
     }
 
-    fn deactivated(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn deactivated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hide_native_view();
-        if self.fullscreen {
-            // Leaving the tab must not leave the pane chrome hidden.
-            self.fullscreen = false;
-        }
+        // Leaving the tab must not leave the pane chrome hidden.
+        self.set_fullscreen(false, window, cx);
         cx.notify();
     }
 
