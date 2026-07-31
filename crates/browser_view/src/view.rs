@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
+use editor::Editor;
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyContext, SharedString, WeakEntity, Window, canvas,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, KeyContext, SharedString, WeakEntity, Window, canvas,
 };
 use ui::prelude::*;
 use util::ResultExt as _;
@@ -36,6 +37,7 @@ pub struct BrowserView {
     can_go_forward: bool,
     #[allow(dead_code)]
     fullscreen: bool,
+    address_editor: Entity<Editor>,
 }
 
 impl BrowserView {
@@ -56,6 +58,25 @@ impl BrowserView {
         cx: &mut Context<Self>,
     ) -> Self {
         let (sender, mut receiver) = mpsc::unbounded::<WebviewEvent>();
+
+        let focus_handle = cx.focus_handle();
+
+        let address_editor = cx.new(|cx| {
+            let mut editor = Editor::single_line(window, cx);
+            editor.set_placeholder_text("Enter URL", window, cx);
+            editor
+        });
+
+        cx.on_focus(&focus_handle, window, |this, window, cx| {
+            if this.current_url.is_empty() || this.current_url == "about:blank" {
+                this.address_editor.update(cx, |editor, cx| {
+                    window.focus(&editor.focus_handle(cx), cx);
+                });
+            } else if let Some(webview) = &this.webview {
+                webview.focus().log_err();
+            }
+        })
+        .detach();
 
         let webview = wry::WebViewBuilder::new()
             .with_url("about:blank")
@@ -104,13 +125,32 @@ impl BrowserView {
 
         Self {
             webview,
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             workspace,
             title: "New Browser Tab".into(),
             current_url: String::new(),
             can_go_back: false,
             can_go_forward: false,
             fullscreen: false,
+            address_editor,
+        }
+    }
+
+    fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate_to_input(window, cx);
+    }
+
+    fn navigate_to_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.address_editor.read(cx).text(cx);
+        let Some(url) = crate::url::normalize_url(&input) else {
+            return;
+        };
+        self.load(&url);
+        self.address_editor.update(cx, |editor, cx| {
+            editor.set_text(url.clone(), window, cx);
+        });
+        if let Some(webview) = &self.webview {
+            webview.focus().log_err();
         }
     }
 
@@ -124,7 +164,7 @@ impl BrowserView {
     fn handle_webview_event(
         &mut self,
         event: WebviewEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -139,6 +179,17 @@ impl BrowserView {
                     self.current_url = webview.url().log_err().unwrap_or_default();
                     self.can_go_back = webview.can_go_back().log_err().unwrap_or(false);
                     self.can_go_forward = webview.can_go_forward().log_err().unwrap_or(false);
+                }
+                let editor_focused = self
+                    .address_editor
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window);
+                if !editor_focused {
+                    let url = self.current_url.clone();
+                    self.address_editor.update(cx, |editor, cx| {
+                        editor.set_text(url, window, cx);
+                    });
                 }
                 cx.emit(ItemEvent::UpdateTab);
             }
@@ -198,12 +249,53 @@ impl Focusable for BrowserView {
 
 impl Render for BrowserView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let toolbar = if self.fullscreen {
+            None
+        } else {
+            Some(
+                h_flex()
+                    .w_full()
+                    .gap_1()
+                    .p_1()
+                    .child(
+                        IconButton::new("browser-back", IconName::ArrowLeft)
+                            .disabled(!self.can_go_back)
+                            .on_click(cx.listener(|this, _, _, _| {
+                                if let Some(webview) = &this.webview {
+                                    webview.go_back().log_err();
+                                }
+                            })),
+                    )
+                    .child(
+                        IconButton::new("browser-forward", IconName::ArrowRight)
+                            .disabled(!self.can_go_forward)
+                            .on_click(cx.listener(|this, _, _, _| {
+                                if let Some(webview) = &this.webview {
+                                    webview.go_forward().log_err();
+                                }
+                            })),
+                    )
+                    .child(
+                        IconButton::new("browser-reload", IconName::RotateCw).on_click(
+                            cx.listener(|this, _, _, _| {
+                                if let Some(webview) = &this.webview {
+                                    webview.reload().log_err();
+                                }
+                            }),
+                        ),
+                    )
+                    .child(div().flex_1().child(self.address_editor.clone())),
+            )
+        };
+
         div()
             .key_context(self.dispatch_context())
             .track_focus(&self.focus_handle(cx))
+            .on_action(cx.listener(Self::confirm))
             .size_full()
             .flex()
             .flex_col()
+            .children(toolbar)
             .child(self.render_webview())
     }
 }

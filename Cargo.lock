@@ -2485,6 +2485,7 @@ dependencies = [
  "editor",
  "futures 0.3.32",
  "gpui",
+ "menu",
  "serde",
  "serde_json",
  "terminal_view",
