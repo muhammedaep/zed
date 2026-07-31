@@ -28,6 +28,53 @@ enum WebviewEvent {
     Ipc(String),
 }
 
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum IpcAction {
+    EnterFullscreen,
+    ExitFullscreen,
+    ToggleFullscreen,
+}
+
+fn parse_ipc(body: &str) -> Option<IpcAction> {
+    #[derive(serde::Deserialize)]
+    struct IpcMessage {
+        r#type: String,
+    }
+    match serde_json::from_str::<IpcMessage>(body)
+        .ok()?
+        .r#type
+        .as_str()
+    {
+        "enterFullscreen" => Some(IpcAction::EnterFullscreen),
+        "exitFullscreen" => Some(IpcAction::ExitFullscreen),
+        "toggleFullscreen" => Some(IpcAction::ToggleFullscreen),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod ipc_tests {
+    use super::*;
+
+    #[test]
+    fn parses_known_messages_and_rejects_garbage() {
+        assert_eq!(
+            parse_ipc(r#"{"type":"enterFullscreen"}"#),
+            Some(IpcAction::EnterFullscreen)
+        );
+        assert_eq!(
+            parse_ipc(r#"{"type":"exitFullscreen"}"#),
+            Some(IpcAction::ExitFullscreen)
+        );
+        assert_eq!(
+            parse_ipc(r#"{"type":"toggleFullscreen"}"#),
+            Some(IpcAction::ToggleFullscreen)
+        );
+        assert_eq!(parse_ipc(r#"{"type":"unknown"}"#), None);
+        assert_eq!(parse_ipc("not json"), None);
+    }
+}
+
 pub struct BrowserView {
     webview: Option<Rc<wry::WebView>>,
     focus_handle: FocusHandle,
@@ -120,6 +167,7 @@ impl BrowserView {
                     .unbounded_send(WebviewEvent::Ipc(request.body().clone()))
                     .log_err();
             })
+            .with_initialization_script(include_str!("init_script.js"))
             .build_as_child(&*window)
             .log_err()
             .map(Rc::new);
@@ -210,7 +258,14 @@ impl BrowserView {
                 }
                 cx.emit(ItemEvent::UpdateTab);
             }
-            WebviewEvent::Ipc(_body) => {}
+            WebviewEvent::Ipc(body) => match parse_ipc(&body) {
+                Some(IpcAction::EnterFullscreen) => self.set_fullscreen(true, window, cx),
+                Some(IpcAction::ExitFullscreen) => self.set_fullscreen(false, window, cx),
+                Some(IpcAction::ToggleFullscreen) => {
+                    self.set_fullscreen(!self.fullscreen, window, cx)
+                }
+                None => {}
+            },
         }
         cx.notify();
     }
