@@ -4,12 +4,12 @@ use editor::Editor;
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyContext, SharedString, WeakEntity, Window, canvas,
+    IntoElement, KeyContext, SharedString, Task, WeakEntity, Window, canvas,
 };
 use ui::prelude::*;
 use util::ResultExt as _;
 use workspace::{
-    NewBrowserTab, Workspace,
+    NewBrowserTab, Workspace, WorkspaceId,
     item::{Item, ItemEvent},
 };
 
@@ -29,7 +29,6 @@ enum WebviewEvent {
 pub struct BrowserView {
     webview: Option<Rc<wry::WebView>>,
     focus_handle: FocusHandle,
-    #[allow(dead_code)]
     workspace: WeakEntity<Workspace>,
     title: SharedString,
     current_url: String,
@@ -37,6 +36,7 @@ pub struct BrowserView {
     can_go_forward: bool,
     #[allow(dead_code)]
     fullscreen: bool,
+    dock_observed: bool,
     address_editor: Entity<Editor>,
 }
 
@@ -145,6 +145,7 @@ impl BrowserView {
             can_go_back: false,
             can_go_forward: false,
             fullscreen: false,
+            dock_observed: false,
             address_editor,
         }
     }
@@ -215,6 +216,26 @@ impl BrowserView {
         let mut dispatch_context = KeyContext::new_with_defaults();
         dispatch_context.add("BrowserView");
         dispatch_context
+    }
+
+    fn hide_native_view(&self) {
+        if let Some(webview) = &self.webview {
+            webview.set_visible(false).log_err();
+        }
+    }
+
+    fn in_center_pane(&self, cx: &mut Context<Self>) -> bool {
+        let this: Box<dyn workspace::ItemHandle> = Box::new(cx.entity());
+        self.workspace
+            .upgrade()
+            .map(|workspace| {
+                workspace
+                    .read(cx)
+                    .panes()
+                    .iter()
+                    .any(|pane| pane.read(cx).index_for_item(this.as_ref()).is_some())
+            })
+            .unwrap_or(true)
     }
 
     fn render_webview(&self) -> AnyElement {
@@ -340,5 +361,55 @@ impl Item for BrowserView {
 
     fn telemetry_event_text(&self) -> Option<&'static str> {
         Some("Browser Tab Opened")
+    }
+
+    fn deactivated(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.hide_native_view();
+        if self.fullscreen {
+            // Leaving the tab must not leave the pane chrome hidden.
+            self.fullscreen = false;
+        }
+        cx.notify();
+    }
+
+    fn added_to_workspace(
+        &mut self,
+        workspace: &mut Workspace,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace = workspace.weak_handle();
+        if !self.dock_observed {
+            self.dock_observed = true;
+            let dock = workspace.bottom_dock().clone();
+            cx.observe(&dock, |this, dock, cx| {
+                if !dock.read(cx).is_open() && !this.in_center_pane(cx) {
+                    this.hide_native_view();
+                }
+            })
+            .detach();
+        }
+    }
+
+    fn can_split(&self) -> bool {
+        true
+    }
+
+    fn clone_on_split(
+        &self,
+        _workspace_id: Option<WorkspaceId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<Entity<Self>>> {
+        let workspace = self.workspace.clone();
+        let url = self.current_url.clone();
+        let view = cx.new(|cx| {
+            let mut view = BrowserView::new(workspace, window, cx);
+            if !url.is_empty() {
+                view.load(&url);
+            }
+            view
+        });
+        Task::ready(Some(view))
     }
 }
