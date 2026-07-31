@@ -37,6 +37,7 @@ pub struct BrowserView {
     can_go_back: bool,
     can_go_forward: bool,
     fullscreen: bool,
+    fullscreen_pane: Option<WeakEntity<Pane>>,
     dock_observed: bool,
     address_editor: Entity<Editor>,
 }
@@ -146,6 +147,7 @@ impl BrowserView {
             can_go_back: false,
             can_go_forward: false,
             fullscreen: false,
+            fullscreen_pane: None,
             dock_observed: false,
             address_editor,
         }
@@ -277,10 +279,18 @@ impl BrowserView {
             return;
         }
         self.fullscreen = fullscreen;
-        if let Some(pane) = self.containing_pane(cx) {
-            pane.update(cx, |pane, cx| pane.set_hide_tab_bar(fullscreen, cx));
-        }
-        if !fullscreen {
+        if fullscreen {
+            // Cache the pane now, since removing this item from its pane (e.g. closing the tab
+            // while fullscreen) happens before `deactivated` fires, so `containing_pane` would
+            // no longer find it at exit time.
+            if let Some(pane) = self.containing_pane(cx) {
+                self.fullscreen_pane = Some(pane.downgrade());
+                pane.update(cx, |pane, cx| pane.set_hide_tab_bar(true, cx));
+            }
+        } else {
+            if let Some(pane) = self.fullscreen_pane.take().and_then(|pane| pane.upgrade()) {
+                pane.update(cx, |pane, cx| pane.set_hide_tab_bar(false, cx));
+            }
             if let Some(webview) = &self.webview {
                 webview
                     .evaluate_script("window.__zedClearFake && window.__zedClearFake()")
