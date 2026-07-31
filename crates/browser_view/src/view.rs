@@ -223,6 +223,16 @@ impl Item for BrowserView {
         f(*event)
     }
 
+    // wry's `Drop` removes the webview from its superview but then deliberately leaks the
+    // WKWebView, so dropping this item does not stop the page. Navigate away first so a closed
+    // tab cannot keep playing audio or making network requests.
+    fn on_removed(&self, _cx: &mut Context<Self>) {
+        if let Some(webview) = &self.webview {
+            webview.set_visible(false).log_err();
+            webview.load_url("about:blank").log_err();
+        }
+    }
+
     fn telemetry_event_text(&self) -> Option<&'static str> {
         Some("Browser Tab Opened")
     }
