@@ -505,6 +505,15 @@ pub struct NewTerminal {
     pub local: bool,
 }
 
+/// Opens a new browser tab.
+#[derive(Default, PartialEq, Eq, Clone, Deserialize, JsonSchema, Action)]
+#[action(namespace = browser)]
+#[serde(deny_unknown_fields)]
+pub struct NewBrowserTab {
+    #[serde(default)]
+    pub in_dock: bool,
+}
+
 /// Increases size of a currently focused dock by a given amount of pixels.
 #[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
 #[action(namespace = workspace)]
