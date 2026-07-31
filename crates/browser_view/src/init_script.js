@@ -46,6 +46,21 @@
     configurable: true,
   });
 
+  Object.defineProperty(Document.prototype, "fullscreenEnabled", {
+    get: () => true,
+    configurable: true,
+  });
+  Object.defineProperty(Document.prototype, "webkitFullscreenEnabled", {
+    get: () => true,
+    configurable: true,
+  });
+
+  if (window.HTMLVideoElement && HTMLVideoElement.prototype) {
+    HTMLVideoElement.prototype.webkitEnterFullscreen = function () {
+      enterFake(this);
+    };
+  }
+
   Document.prototype.exitFullscreen = function () {
     clearFake();
     post("exitFullscreen");

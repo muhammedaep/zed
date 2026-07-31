@@ -510,6 +510,7 @@ pub struct NewTerminal {
 #[action(namespace = browser)]
 #[serde(deny_unknown_fields)]
 pub struct NewBrowserTab {
+    /// If true, opens the browser tab in the terminal panel's dock instead of the active pane.
     #[serde(default)]
     pub in_dock: bool,
 }

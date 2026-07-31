@@ -282,6 +282,22 @@ impl BrowserView {
         }
     }
 
+    fn terminal_panel_visible(&self, cx: &App) -> bool {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return true;
+        };
+        workspace.read(cx).all_docks().into_iter().any(|dock| {
+            let dock = dock.read(cx);
+            dock.is_open()
+                && dock.active_panel().is_some_and(|panel| {
+                    panel
+                        .to_any()
+                        .downcast::<terminal_view::terminal_panel::TerminalPanel>()
+                        .is_ok()
+                })
+        })
+    }
+
     fn in_center_pane(&self, cx: &mut Context<Self>) -> bool {
         let this: Box<dyn workspace::ItemHandle> = Box::new(cx.entity());
         self.workspace
@@ -390,6 +406,20 @@ impl BrowserView {
     }
 }
 
+impl Drop for BrowserView {
+    // wry's `Drop` removes the webview from its superview but then deliberately leaks the
+    // WKWebView, so dropping this view does not stop the page. Navigate away first so a closed
+    // tab cannot keep playing audio or making network requests. This teardown belongs here rather
+    // than in `Item::on_removed`, which also fires when a tab is moved between panes and must
+    // leave the page intact.
+    fn drop(&mut self) {
+        if let Some(webview) = &self.webview {
+            webview.set_visible(false).log_err();
+            webview.load_url("about:blank").log_err();
+        }
+    }
+}
+
 impl EventEmitter<ItemEvent> for BrowserView {}
 
 impl Focusable for BrowserView {
@@ -468,16 +498,6 @@ impl Item for BrowserView {
         f(*event)
     }
 
-    // wry's `Drop` removes the webview from its superview but then deliberately leaks the
-    // WKWebView, so dropping this item does not stop the page. Navigate away first so a closed
-    // tab cannot keep playing audio or making network requests.
-    fn on_removed(&self, _cx: &mut Context<Self>) {
-        if let Some(webview) = &self.webview {
-            webview.set_visible(false).log_err();
-            webview.load_url("about:blank").log_err();
-        }
-    }
-
     fn telemetry_event_text(&self) -> Option<&'static str> {
         Some("Browser Tab Opened")
     }
@@ -496,11 +516,16 @@ impl Item for BrowserView {
         cx: &mut Context<Self>,
     ) {
         self.workspace = workspace.weak_handle();
-        if !self.dock_observed {
-            self.dock_observed = true;
-            let dock = workspace.bottom_dock().clone();
-            cx.observe(&dock, |this, dock, cx| {
-                if !dock.read(cx).is_open() && !this.in_center_pane(cx) {
+        if self.dock_observed {
+            return;
+        }
+        self.dock_observed = true;
+        // The terminal panel can live in any dock, and its dock can keep showing a different
+        // panel, so every dock is observed and the terminal panel is located when the change
+        // actually happens.
+        for dock in workspace.all_docks() {
+            cx.observe(dock, |this, _dock, cx| {
+                if !this.in_center_pane(cx) && !this.terminal_panel_visible(cx) {
                     this.hide_native_view();
                 }
             })
