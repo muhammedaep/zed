@@ -108,6 +108,10 @@ impl TerminalPanel {
         terminal_panel
     }
 
+    pub fn active_pane(&self) -> &Entity<Pane> {
+        &self.active_pane
+    }
+
     pub fn set_assistant_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.assistant_enabled = enabled;
         for pane in self.center.panes() {
@@ -162,6 +166,11 @@ impl TerminalPanel {
                                         .action(
                                             "Spawn Task",
                                             zed_actions::Spawn::modal().boxed_clone(),
+                                        )
+                                        .action(
+                                            "New Browser Tab",
+                                            workspace::NewBrowserTab { in_dock: true }
+                                                .boxed_clone(),
                                         )
                                 });
 

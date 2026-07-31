@@ -43,12 +43,25 @@ pub struct BrowserView {
 impl BrowserView {
     pub fn deploy(
         workspace: &mut Workspace,
-        _action: &NewBrowserTab,
+        action: &NewBrowserTab,
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) {
         let weak_workspace = workspace.weak_handle();
         let browser_view = cx.new(|cx| BrowserView::new(weak_workspace, window, cx));
+
+        if action.in_dock {
+            if let Some(panel) = workspace.panel::<terminal_view::terminal_panel::TerminalPanel>(cx)
+            {
+                workspace.focus_panel::<terminal_view::terminal_panel::TerminalPanel>(window, cx);
+                panel.update(cx, |panel, cx| {
+                    panel.active_pane().clone().update(cx, |pane, cx| {
+                        pane.add_item(Box::new(browser_view), true, true, None, window, cx);
+                    });
+                });
+                return;
+            }
+        }
         workspace.add_item_to_active_pane(Box::new(browser_view), None, true, window, cx);
     }
 
